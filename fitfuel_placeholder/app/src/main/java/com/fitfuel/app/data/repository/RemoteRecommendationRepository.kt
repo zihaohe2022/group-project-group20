@@ -19,7 +19,8 @@ class RemoteRecommendationRepository(
         date: LocalDate,
         dayEntry: DayEntry?,
         // 195B Weeks 5-6: Preference map is sent to FastAPI and reused by the Android fallback path.
-        preferences: Map<String, TagPreference>
+        preferences: Map<String, TagPreference>,
+        mealHistoryIds: List<String>
     ): RecommendationResult {
         return try {
             api.getRecommendations(
@@ -27,7 +28,8 @@ class RemoteRecommendationRepository(
                     date = date.toString(),
                     dayEntry = dayEntry,
                     meals = DemoMeals.all,
-                    preferences = preferences
+                    preferences = preferences,
+                    mealHistoryIds = mealHistoryIds
                 )
             ).toDomain()
         } catch (error: CancellationException) {
@@ -35,7 +37,7 @@ class RemoteRecommendationRepository(
         } catch (error: Exception) {
             RecommendationResult(
                 // 195B Weeks 5-6: Offline scoring uses the same learned tag affinities as the backend.
-                recommendations = RecommendationEngine.getRecommendations(dayEntry, preferences),
+                recommendations = RecommendationEngine.getRecommendations(dayEntry, preferences, mealHistoryIds),
                 source = "android_fallback",
                 message = "Backend unavailable; showing personalized recommendations generated on-device."
             )

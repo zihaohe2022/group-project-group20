@@ -61,10 +61,12 @@ import java.time.YearMonth
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.safeDrawingPadding
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -85,7 +87,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            MaterialTheme {
+            // 195B Week 10 (v0.6.0): Keep the existing primary palette and add a solid red secondary accent.
+            MaterialTheme(colorScheme = lightColorScheme(
+                secondary = Color(0xFFB71C1C),
+                onSecondary = Color.White,
+                secondaryContainer = Color(0xFFFFDAD6),
+                onSecondaryContainer = Color(0xFF410002)
+            )) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     // 195B Weeks 1-2: Room-backed state is collected safely with the Activity lifecycle.
                     val uiState by fitFuelViewModel.uiState.collectAsStateWithLifecycle()
@@ -126,6 +134,7 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 2 -> RecommendationScreen(
+                                    isActive = pagerState.settledPage == 2,
                                     selectedDateLabel = uiState.selectedDate.toString(),
                                     currentEntry = uiState.dayEntries[uiState.selectedDate],
                                     // 195B Weeks 3-4: GPT recommendation state and refresh action are owned by the ViewModel.
@@ -152,7 +161,9 @@ class MainActivity : ComponentActivity() {
                                     today = today,
                                     entries = uiState.dayEntries,
                                     // 195B Weeks 5-6: User page now displays learned preference tags from Room.
-                                    tagPreferences = uiState.tagPreferences
+                                    tagPreferences = uiState.tagPreferences,
+                                    // 195B Week 10: Individual saved tags can be reinforced or disliked retrospectively.
+                                    onTagFeedback = fitFuelViewModel::recordTagFeedback
                                 )
                             }
                         }
@@ -163,26 +174,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-//Edited this to do button wrap-around instead of displaying text vertically. -Eric
-
-@OptIn(ExperimentalLayoutApi::class)
+// 195B Week 10: One compact, horizontally scrollable navigation row instead of wrapping tabs.
 @Composable
 fun TopNavigationBar(
     currentPage: Int,
     onNavigate: (Int) -> Unit
 ) {
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        maxItemsInEachRow = 2
-    ) {
-        NavButton("Daily", currentPage == 0) { onNavigate(0) }
-        NavButton("Calendar", currentPage == 1) { onNavigate(1) }
-        NavButton("Recommend", currentPage == 2) { onNavigate(2) }
-        NavButton("User", currentPage == 3) { onNavigate(3) }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .testTag("top_navigation_row"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NavButton("Daily", currentPage == 0) { onNavigate(0) }
+            NavButton("Calendar", currentPage == 1) { onNavigate(1) }
+            NavButton("Recommend", currentPage == 2) { onNavigate(2) }
+            NavButton("User", currentPage == 3) { onNavigate(3) }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.secondary, thickness = 2.dp)
     }
 }
 
@@ -192,17 +205,24 @@ fun NavButton(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Button(
-        onClick = onClick,
-        // 195B Weeks 7-8 (v0.5.0): Stable semantics tags make navigation deterministic in Compose end-to-end tests.
-        modifier = Modifier.testTag("nav_${text.lowercase()}") ,
-        colors = if (selected) {
-            ButtonDefaults.buttonColors()
-        } else {
-            ButtonDefaults.outlinedButtonColors()
-        }
-    ) {
-        Text(text)
+    val modifier = Modifier.testTag("nav_${text.lowercase()}")
+    val padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier,
+            contentPadding = padding,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary
+            )
+        ) { Text(text, maxLines = 1, softWrap = false) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier,
+            contentPadding = padding
+        ) { Text(text, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -388,7 +408,8 @@ fun UserStatsScreen(
     today: LocalDate,
     entries: Map<LocalDate, DayEntry>,
     // 195B Weeks 5-6: User statistics include the preference profile learned from recommendation feedback.
-    tagPreferences: Map<String, TagPreference>
+    tagPreferences: Map<String, TagPreference>,
+    onTagFeedback: (String, Boolean) -> Unit
 ) {
     // 195B Weeks 7-8 (v0.5.0): Aggregate statistics are memoized so unrelated UI state changes do not repeatedly rescan every saved day.
     val savedDays = remember(entries) { entries.keys.sorted() }
@@ -400,16 +421,12 @@ fun UserStatsScreen(
     val totalCaloriesEaten = remember(entries) { entries.values.sumOf { it.caloriesEaten.toIntOrNull() ?: 0 } }
     val totalProteinTarget = remember(entries) { entries.values.sumOf { it.proteinTarget ?: 0 } }
     val totalProteinEaten = remember(entries) { entries.values.sumOf { it.proteinEaten.toIntOrNull() ?: 0 } }
-    // 195B Weeks 5-6: Only positive affinity tags are shown as preferred attributes; negative signals still affect ranking.
-    val preferredTags = remember(tagPreferences) {
+    // 195B Week 10: Positive signal history identifies tags from saved meals, even after a dislike.
+    // Keep all such tags editable, in stable alphabetical order, including neutral/negative affinities.
+    val savedTags = remember(tagPreferences) {
         tagPreferences.values
-            .filter { it.affinityScore > 0 }
-            .sortedWith(
-                compareByDescending<TagPreference> { it.affinityScore }
-                    .thenByDescending { it.positiveSignals }
-                    .thenBy { it.tag }
-            )
-            .take(8)
+            .filter { it.positiveSignals > 0 }
+            .sortedBy { it.tag }
     }
 
     Column(
@@ -443,20 +460,53 @@ fun UserStatsScreen(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Preferred Meal Tags", style = MaterialTheme.typography.titleMedium)
-                if (preferredTags.isEmpty()) {
-                    // 195B Weeks 5-6: Empty state explains how the preference profile begins learning.
-                    Text("No preferred tags learned yet. Save recommended meals to build preferences.")
+                Text("Saved Meal Tags", style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.secondary)
+                if (savedTags.isEmpty()) {
+                    Text("No saved meal tags yet. Save a recommended meal to build your preferences.")
                 } else {
-                    // 195B Weeks 5-6: Scores and signal counts make the proof-of-concept learning behavior observable.
-                    preferredTags.forEach { preference ->
-                        Text(
-                            text = "#${preference.tag}  •  score ${preference.affinityScore}  •  ${preference.positiveSignals} positive signal(s)",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                    Text("Adjust your preferences after eating. Love (+4) or Dislike (-4) changes future recommendations, not nutrition totals.",
+                        style = MaterialTheme.typography.bodySmall)
+                    savedTags.forEach { preference ->
+                        HorizontalDivider()
+                        SavedTagRow(preference, onTagFeedback)
                     }
                 }
             }
+        }
+    }
+}
+
+// 195B Week 10: Explicit per-tag feedback is separate from meal consumption.
+@Composable
+private fun SavedTagRow(
+    preference: TagPreference,
+    onTagFeedback: (String, Boolean) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val score = preference.affinityScore
+        Text("#${preference.tag}", style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = "Score: $score  •  +${preference.positiveSignals} / -${preference.negativeSignals} signals",
+            modifier = Modifier.testTag("tag_score_${preference.tag}"),
+            style = MaterialTheme.typography.bodySmall
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { onTagFeedback(preference.tag, false) },
+                enabled = score > -20,
+                modifier = Modifier.testTag("tag_dislike_${preference.tag}"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.secondary)
+            ) { Text("Dislike") }
+            Button(
+                onClick = { onTagFeedback(preference.tag, true) },
+                enabled = score < 20,
+                modifier = Modifier.testTag("tag_love_${preference.tag}"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                )
+            ) { Text("Love") }
         }
     }
 }
@@ -496,13 +546,13 @@ fun CalendarDayCell(
     onClick: () -> Unit
 ) {
     val backgroundColor = when {
-        isSelected -> Color(0xFFB71C1C)
-        isToday -> Color(0xFFFFCDD2)
+        isSelected -> MaterialTheme.colorScheme.secondary
+        isToday -> MaterialTheme.colorScheme.secondaryContainer
         else -> Color(0xFFF5F5F5)
     }
 
     val textColor = if (isSelected) Color.White else Color.Black
-    val borderColor = if (isToday) Color.Red else Color.LightGray
+    val borderColor = if (isToday) MaterialTheme.colorScheme.secondary else Color.LightGray
 
     Box(
         modifier = Modifier
@@ -524,7 +574,7 @@ fun CalendarDayCell(
                     modifier = Modifier
                         .size(10.dp)
                         .background(
-                            color = if (isSelected) Color.White else Color.Red,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.secondary,
                             shape = MaterialTheme.shapes.small
                         )
                         .align(Alignment.End)

@@ -62,7 +62,7 @@ object DemoMeals {
         name = "Teriyaki Salmon Bowl",
         calories = 620,
         protein = 35,
-        tags = listOf("fish", "rice", "savory", "omega-3"),
+        tags = listOf("fish", "seafood", "rice", "savory", "omega-3"),
         emoji = "🐟",
         description = "A nutrient-dense bowl featuring fatty fish and steamed veggies."
     )
@@ -122,7 +122,7 @@ object DemoMeals {
         name = "Classic Tuna Salad",
         calories = 340,
         protein = 26,
-        tags = listOf("fish", "seafood", "lower-carb", "quick"),
+        tags = listOf("fish", "seafood", "savory", "lower-carb", "quick"),
         emoji = "🥫",
         description = "A simple, low-carb staple that takes minutes to prepare."
     )
@@ -142,7 +142,7 @@ object DemoMeals {
         name = "Spicy Tuna Roll",
         calories = 320,
         protein = 14,
-        tags = listOf("japanese", "sushi", "fish", "spicy", "lighter-option"),
+        tags = listOf("japanese", "sushi", "fish", "seafood", "rice", "savory", "spicy", "lighter-option"),
         emoji = "🍣",
         description = "A light and flavorful roll perfect for a quick bite."
     )
@@ -236,6 +236,10 @@ object DemoMeals {
         emoji = "🍤",
         description = "Incredibly lean and protein-dense, perfect for cutting phases."
     )
+    // 195B Week 10 recommendation revision: more catalog choices for seafood/rice preferences.
+    val shrimpRiceBowl = Meal("shrimp_rice_bowl", "Garlic Shrimp Rice Bowl", 470, 32, listOf("seafood", "rice", "savory", "quick"), "🍤", "Garlic shrimp with steamed rice and vegetables.")
+    val codRicePlate = Meal("cod_rice_plate", "Lemon Cod and Rice", 410, 34, listOf("fish", "seafood", "rice", "savory", "light"), "🐟", "Lemon-seasoned cod with rice and greens.")
+    val chickenRiceBowl = Meal("chicken_rice_bowl", "Ginger Chicken Rice Bowl", 500, 36, listOf("chicken", "rice", "savory", "asian", "high-protein"), "🍚", "Ginger chicken with rice and vegetables.")
     val all = listOf(
         caesarSalad,
         carbonara,
@@ -259,6 +263,9 @@ object DemoMeals {
         turkeySandwich,
         eggplantParmesan,
         smoothieBowl,
-        shrimpSkewers
+        shrimpSkewers,
+        shrimpRiceBowl,
+        codRicePlate,
+        chickenRiceBowl
     )
 }

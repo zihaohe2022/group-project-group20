@@ -1,7 +1,7 @@
 package com.fitfuel.app
 
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,13 +37,13 @@ class FitFuelEndToEndTest {
         database.clearAllTables()
     }
 
-    // 195B Weeks 7-8 (v0.5.0): Navigation regression test protects the four-button layout on phone-sized screens.
+    // 195B Week 10: All four buttons remain reachable in the single scrollable row.
     @Test
-    fun allPrimaryNavigationButtonsAreVisible() {
-        composeRule.onNodeWithTag("nav_daily").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_recommend").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_user").assertIsDisplayed()
+    fun allPrimaryNavigationButtonsAreReachable() {
+        composeRule.onNodeWithTag("nav_daily").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_calendar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_recommend").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_user").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -62,14 +62,42 @@ class FitFuelEndToEndTest {
             }
         }
 
-        composeRule.onNodeWithTag("nav_user").performClick()
+        composeRule.onNodeWithTag("nav_user").performScrollTo().performClick()
         composeRule.onNodeWithText("Cumulative Calories Eaten: 1200").assertExists()
         composeRule.onNodeWithText("Cumulative Protein Eaten (g): 90").assertExists()
 
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_user").performClick()
+        composeRule.onNodeWithTag("nav_user").performScrollTo().performClick()
         composeRule.onNodeWithText("Cumulative Calories Eaten: 1200").assertExists()
         composeRule.onNodeWithText("Cumulative Protein Eaten (g): 90").assertExists()
+    }
+    // 195B Week 10: Test a persisted saved tag becoming negative and recoverable after recreation.
+    @Test
+    fun savedTagFeedbackRemainsEditableAndPersists() {
+        kotlinx.coroutines.runBlocking {
+            database.tagPreferenceDao().recordPositive(listOf("italian"))
+            database.tagPreferenceDao().recordNegative(listOf("rejected-only"))
+        }
+        composeRule.onNodeWithTag("nav_user").performScrollTo().performClick()
+        composeRule.onNodeWithTag("tag_dislike_italian").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            kotlinx.coroutines.runBlocking {
+                database.tagPreferenceDao().getAll().any { it.tag == "italian" && it.affinityScore == -2 }
+            }
+        }
+        composeRule.onNodeWithTag("tag_score_italian").performScrollTo().assertTextContains("Score: -2", substring = true)
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_user").performScrollTo().performClick()
+        composeRule.onNodeWithTag("tag_love_italian").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            kotlinx.coroutines.runBlocking {
+                database.tagPreferenceDao().getAll().any { it.tag == "italian" && it.affinityScore == 2 }
+            }
+        }
+        composeRule.onNodeWithTag("tag_score_italian").performScrollTo().assertTextContains("Score: 2", substring = true)
+        composeRule.onNodeWithTag("tag_love_rejected-only").assertDoesNotExist()
+        composeRule.onNodeWithText("Cumulative Calories Eaten: 0").assertExists()
     }
 }

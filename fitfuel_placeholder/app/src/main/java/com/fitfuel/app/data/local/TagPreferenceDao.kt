@@ -34,6 +34,17 @@ abstract class TagPreferenceDao {
         recordSignal(tags = tags, affinityDelta = -2, positive = false)
     }
 
+    // 195B Week 10: Retrospective feedback is stronger than the original meal-save signal.
+    // Only tags with a prior positive signal can be edited; a rejected-only tag is not a saved tag.
+    @Transaction
+    open suspend fun recordTagFeedback(tag: String, loved: Boolean) {
+        val normalized = tag.trim().lowercase()
+        val current = getByTag(normalized) ?: return
+        if (current.positiveSignals == 0) return
+        if ((loved && current.affinityScore >= 20) || (!loved && current.affinityScore <= -20)) return
+        recordSignal(listOf(normalized), if (loved) 4 else -4, loved)
+    }
+
     private suspend fun recordSignal(
         tags: List<String>,
         affinityDelta: Int,

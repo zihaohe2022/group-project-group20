@@ -15,7 +15,7 @@ class FitFuelApplication : Application() {
     private val database by lazy { FitFuelDatabase.getInstance(this) }
 
     val dayEntryRepository: DayEntryRepository by lazy {
-        OfflineDayEntryRepository(database.dayEntryDao())
+        OfflineDayEntryRepository(database.dayEntryDao(), database)
     }
 
     // 195B Weeks 5-6: Shared preference repository persists tag-learning signals for every screen.

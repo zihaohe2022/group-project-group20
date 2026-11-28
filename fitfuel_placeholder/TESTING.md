@@ -15,7 +15,7 @@ cd backend
 pytest
 ```
 
-Expected v0.5.0 result: **9 passing tests** with OpenAI disabled in the test configuration, so no billable API request is required.
+Expected v0.6.0 result: **10 passing tests** with OpenAI disabled in the test configuration, so no billable API request is required.
 
 ## Android JVM tests
 
@@ -33,7 +33,7 @@ Start an emulator/device first, then run:
 ./gradlew connectedDebugAndroidTest
 ```
 
-The Compose suite verifies that all four primary navigation buttons remain visible, then clears its test database, enters sample Daily values, saves them, checks User Stats, recreates `MainActivity`, and verifies the Room-backed values remain available.
+The Compose suite verifies that all four primary navigation buttons can be reached by scrolling the single row, then clears its test database, enters sample Daily values, saves them, checks User Stats, recreates `MainActivity`, and verifies the Room-backed values remain available.
 
 ## Manual regression checklist
 
@@ -45,3 +45,20 @@ The Compose suite verifies that all four primary navigation buttons remain visib
 - Save a meal and verify positive tags appear on User Stats and influence later rankings.
 - Choose **Not for me** repeatedly and verify strongly disliked tags are excluded when enough alternatives exist.
 - Press **Refresh Recommendations** and confirm existing cards remain visible while the progress indicator is shown.
+
+## Week 10 regression checks
+
+- Cold-start the app and confirm the existing splash appears. Verify the selected navigation button is red and the four buttons are in one horizontal row; scroll the row if needed.
+- Save a recommended meal and open User → Saved Meal Tags. For a new tag, the initial score is +2.
+- Tap Dislike: the score becomes -2, and the tag remains visible. Tap Love: the score returns to +2. Verify other tags and the day's nutrition totals do not change.
+- Restart the app and check the score persists. Verify repeated feedback clamps scores to -20/+20 and the opposite action remains available.
+- Return to Recommendations with a complete Daily entry. Verify that the new preference context is used by FastAPI or Android fallback. With at least three acceptable alternatives, scores of -4 or less exclude meals with the strongly disliked tag.
+- Run the added `TagPreferenceDaoTest` and `FitFuelEndToEndTest` cases on the emulator. The backend regression `test_retrospective_feedback_changes_rank` verifies that a previously saved, disliked tag is filtered and that restoring positive affinity changes rank.
+- The backend tests were executed for this distribution (10 passed). Android build and instrumented tests require an Android SDK/Gradle environment and were not executed in the packaging environment.
+
+
+## v0.6.1 regression checks
+
+- Backend: `python -m pytest -q` from `backend/` covers the three slots, strong tag weights, sample behavior, no history, neutral learned tags, and mocked OpenAI attempts to replace/reorder selections.
+- Android: upgrade without uninstalling, verify existing day totals and tags, save at least two different eligible meals, then refresh twice and verify the familiar slot rotates. Test with the server stopped and with OpenAI disabled; the same policy should apply. Give seafood/rice/savory high weights and sweet/premium negative weights, with adequate remaining calories. Verify the highest eligible net affinity appears in the personalized slot.
+- Android migration/Room and full emulator tests require Android Studio/SDK.

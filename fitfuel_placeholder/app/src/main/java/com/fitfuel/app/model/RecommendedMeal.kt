@@ -7,5 +7,6 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class RecommendedMeal(
     val meal: Meal,
-    val reason: String
+    val reason: String,
+    val category: String = "nutrition"
 )

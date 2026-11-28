@@ -12,4 +12,8 @@ interface DayEntryRepository {
     suspend fun save(date: LocalDate, entry: DayEntry)
 
     suspend fun addMeal(date: LocalDate, meal: Meal)
+
+    // 195B Week 10 recommendation revision: actual saved meals, ordered for familiar rotation.
+    suspend fun mealHistoryIds(): List<String> = emptyList()
+    suspend fun markFamiliarShown(mealId: String) {}
 }

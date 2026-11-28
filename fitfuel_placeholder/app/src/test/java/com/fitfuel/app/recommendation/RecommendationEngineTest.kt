@@ -52,4 +52,19 @@ class RecommendationEngineTest {
         assertEquals(3, result.size)
         assertFalse(result.any { "italian" in it.meal.tags })
     }
+    @Test
+    fun threeSlotsRespectHistoryAndStrongAffinity() {
+        val preferences = mapOf("seafood" to 20, "rice" to 16, "savory" to 12, "sweet" to -12, "premium" to -8)
+            .mapValues { (tag, score) -> TagPreference(tag, score, 1, 1, 0L) }
+        val day = DayEntry(calorieTarget = 2200, proteinTarget = 120, remainingCalories = 650, remainingProtein = 40)
+        val history = listOf("shrimp_skewers", "tuna_salad")
+        val result = RecommendationEngine.getRecommendations(day, preferences, history)
+        assertEquals(listOf("familiar", "personalized", "explore"), result.map { it.category })
+        assertEquals("shrimp_skewers", result[0].meal.id)
+        assertEquals(48, result[1].meal.tags.sumOf { preferences[it]?.affinityScore ?: 0 })
+        assertFalse(result.any { "sweet" in it.meal.tags || "premium" in it.meal.tags })
+        assertEquals(3, result.map { it.meal.id }.distinct().size)
+        assertEquals("tuna_salad", RecommendationEngine.getRecommendations(day, preferences, history.reversed())[0].meal.id)
+        assertFalse(RecommendationEngine.getRecommendations(day, preferences).any { it.category == "familiar" })
+    }
 }

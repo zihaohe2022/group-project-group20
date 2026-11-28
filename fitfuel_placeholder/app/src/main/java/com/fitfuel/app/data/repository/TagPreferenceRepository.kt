@@ -13,4 +13,7 @@ interface TagPreferenceRepository {
     suspend fun recordSavedMeal(meal: Meal)
 
     suspend fun recordDismissedMeal(meal: Meal)
+
+    // 195B Week 10: Feedback for a single previously saved tag.
+    suspend fun recordTagFeedback(tag: String, loved: Boolean)
 }

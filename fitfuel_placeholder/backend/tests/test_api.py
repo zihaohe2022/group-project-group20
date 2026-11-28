@@ -279,3 +279,28 @@ def test_recommendation_contract_preserves_catalog_values() -> None:
         assert recommendation["calories"] == source["calories"]
         assert recommendation["protein"] == source["protein"]
         assert recommendation["tags"] == source["tags"]
+
+
+# 195B Week 10: A previously saved tag can become disliked and then loved again.
+def test_retrospective_feedback_changes_rank() -> None:
+    candidates = [
+        dict(CANDIDATES[0], id="target", tags=["spicy"], calories=350, protein=20),
+        dict(CANDIDATES[1], id="mild_a", tags=["mild"], calories=350, protein=20),
+        dict(CANDIDATES[2], id="mild_b", tags=["quick"], calories=350, protein=20),
+        dict(CANDIDATES[0], id="mild_c", tags=["savory"], calories=350, protein=20),
+    ]
+    request = {
+        "date": "2026-11-28", "goal": "Maintain", "remainingCalories": 500,
+        "remainingProtein": 25, "hasUserData": True, "candidates": candidates,
+    }
+    # One Save (+2) followed by two Dislikes (-4 each).
+    request["tagPreferences"] = [{"tag": "spicy", "affinityScore": -6,
+                                  "positiveSignals": 1, "negativeSignals": 2}]
+    response = client.post("/api/v1/recommendations", json=request)
+    assert response.status_code == 200
+    assert "target" not in [meal["id"] for meal in response.json()["recommendations"]]
+    # Three Loves (+4 each) restore the preference to +6.
+    request["tagPreferences"][0].update(affinityScore=6, positiveSignals=4)
+    response = client.post("/api/v1/recommendations", json=request)
+    assert response.status_code == 200
+    assert response.json()["recommendations"][0]["id"] == "target"

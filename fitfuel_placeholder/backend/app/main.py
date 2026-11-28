@@ -11,8 +11,8 @@ from .recommendation_service import RecommendationService
 # 195B Weeks 3-4: FastAPI application exposes health and recommendation endpoints.
 app = FastAPI(
     title="FitFuel Recommendation API",
-    # 195B Weeks 7-8 (v0.5.0): API metadata matches the Android testing/performance milestone.
-    version="0.5.0",
+    # 195B Week 10: API metadata matches the three-slot recommendation revision.
+    version="0.6.1",
 )
 
 # 195B Weeks 3-4: Development CORS permits local API inspection tools and future web clients.

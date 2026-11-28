@@ -8,6 +8,8 @@ import com.fitfuel.app.data.repository.RecommendationRepository
 import com.fitfuel.app.data.repository.TagPreferenceRepository
 import com.fitfuel.app.model.DayEntry
 import com.fitfuel.app.model.Meal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -31,6 +33,9 @@ class FitFuelViewModel(
 
     // 195B Weeks 7-8 (v0.5.0): Request keys prevent identical automatic recommendation calls after harmless recompositions.
     private var lastRecommendationRequestKey: RecommendationRequestKey? = null
+    // 195B Week 10: Track in-flight requests so changed tag context cannot be overwritten by a stale result.
+    private var recommendationJob: Job? = null
+    private var activeRecommendationRequestKey: RecommendationRequestKey? = null
 
     val uiState = combine(
         repository.entries,
@@ -55,6 +60,8 @@ class FitFuelViewModel(
     )
 
     fun selectDate(date: LocalDate) {
+        recommendationJob?.cancel()
+        activeRecommendationRequestKey = null
         selectedDate.value = date
         displayedMonth.value = YearMonth.from(date)
         // 195B Weeks 3-4: A different day requires a fresh recommendation context.
@@ -87,32 +94,48 @@ class FitFuelViewModel(
         }
     }
 
-    // 195B Weeks 5-6: Explicit rejection records negative tag signals and immediately re-ranks recommendations.
+    // 195B Weeks 5-6: Explicit rejection records negative tag signals.
     fun dismissMealRecommendation(meal: Meal) {
-        val date = selectedDate.value
         viewModelScope.launch {
             tagPreferenceRepository.recordDismissedMeal(meal)
-            val preferences = tagPreferenceRepository.currentPreferences()
-            val dayEntry = uiState.value.dayEntries[date]
-            val requestKey = buildRecommendationRequestKey(date, dayEntry, preferences)
-            refreshRecommendations(date, dayEntry, preferences, requestKey)
+            // The active Recommendation screen observes the updated Room preferences and requests a new ranking.
+        }
+    }
+
+    // 195B Week 10: Edit one tag without adding a meal or changing its nutritional totals.
+    fun recordTagFeedback(tag: String, loved: Boolean) {
+        viewModelScope.launch {
+            tagPreferenceRepository.recordTagFeedback(tag, loved)
+            // The request signature includes the updated affinity and signal counts, so returning
+            // to Recommendations automatically loads a fresh ranking rather than reusing stale data.
         }
     }
 
     // 195B Weeks 3-4: Loads GPT-ranked meals from FastAPI and exposes fallback status to the UI.
     fun loadRecommendations(dayEntry: DayEntry?, forceRefresh: Boolean = false) {
-        if (recommendationState.value.isLoading) return
-
         val date = selectedDate.value
         viewModelScope.launch {
-            // 195B Weeks 5-6: Each request uses the latest persisted tag affinities instead of stale Compose-only state.
             val preferences = tagPreferenceRepository.currentPreferences()
-            // 195B Weeks 7-8 (v0.5.0): Automatic loads reuse an unchanged result; explicit Refresh always reaches the backend/fallback pipeline.
+            if (date != selectedDate.value) return@launch
             val requestKey = buildRecommendationRequestKey(date, dayEntry, preferences)
-            if (!forceRefresh && requestKey == lastRecommendationRequestKey && recommendationState.value.recommendations.isNotEmpty()) {
-                return@launch
+            // 195B Week 10: Reuse identical requests, but cancel an older request when the input changes.
+            if (recommendationJob?.isActive == true && requestKey == activeRecommendationRequestKey) return@launch
+            if (!forceRefresh && recommendationJob?.isActive != true &&
+                requestKey == lastRecommendationRequestKey && recommendationState.value.recommendations.isNotEmpty()) return@launch
+            recommendationJob?.cancel()
+            activeRecommendationRequestKey = requestKey
+            recommendationJob = viewModelScope.launch {
+                try {
+                    refreshRecommendations(date, dayEntry, preferences, requestKey)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    recommendationState.value = recommendationState.value.copy(
+                        isLoading = false,
+                        message = "Recommendation refresh failed. Please try again."
+                    )
+                }
             }
-            refreshRecommendations(date, dayEntry, preferences, requestKey)
         }
     }
 
@@ -132,8 +155,13 @@ class FitFuelViewModel(
         val result = recommendationRepository.getRecommendations(
             date = date,
             dayEntry = dayEntry,
-            preferences = preferences
+            preferences = preferences,
+            mealHistoryIds = repository.mealHistoryIds()
         )
+        // Rotation advances only for a fresh, completed recommendation result (not cached UI recompositions).
+        result.recommendations.firstOrNull { it.category == "familiar" }?.let {
+            repository.markFamiliarShown(it.meal.id)
+        }
         recommendationState.value = RecommendationUiState(
             recommendations = result.recommendations,
             isLoading = false,

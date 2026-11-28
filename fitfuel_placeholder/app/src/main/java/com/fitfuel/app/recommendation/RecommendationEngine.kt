@@ -9,40 +9,50 @@ import kotlin.math.abs
 
 object RecommendationEngine {
 
+    // 195B Week 10 recommendation revision: mirror the FastAPI three-slot policy offline.
     fun getRecommendations(
         dayEntry: DayEntry?,
-        // 195B Weeks 5-6: Local fallback accepts the same persisted tag affinities used by FastAPI/GPT.
-        preferences: Map<String, TagPreference> = emptyMap()
+        preferences: Map<String, TagPreference> = emptyMap(),
+        mealHistoryIds: List<String> = emptyList()
     ): List<RecommendedMeal> {
-        // 195B Weeks 5-6: Strong dislikes and calorie bounds filter the catalog before ranking whenever three choices remain.
-        val meals = filterCandidates(DemoMeals.all, dayEntry, preferences)
-
-        if (dayEntry == null || dayEntry.calorieTarget == null || dayEntry.proteinTarget == null) {
-            return meals.shuffled().take(3).map {
-                RecommendedMeal(
-                    meal = it,
-                    reason = buildSampleReason(it, preferences)
-                )
-            }
+        val normalized = preferences.values.associateBy { it.tag.trim().lowercase() }
+        val meals = filterCandidates(DemoMeals.all, dayEntry, normalized).distinctBy { it.id }
+        val complete = dayEntry?.calorieTarget != null && dayEntry.proteinTarget != null
+        val calories = dayEntry?.remainingCalories ?: dayEntry?.calorieTarget?.minus(dayEntry.caloriesEaten.toIntOrNull() ?: 0)
+        val protein = dayEntry?.remainingProtein ?: dayEntry?.proteinTarget?.minus(dayEntry.proteinEaten.toIntOrNull() ?: 0)
+        val chosen = mutableListOf<RecommendedMeal>()
+        fun tags(meal: Meal) = meal.tags.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        fun affinity(meal: Meal) = tags(meal).sumOf { normalized[it]?.affinityScore ?: 0 }
+        fun nutrition(meal: Meal): Double = if (complete) scoreMeal(meal, (calories ?: 0).coerceAtLeast(0), (protein ?: 0).coerceAtLeast(0), dayEntry?.goal ?: "Maintain", emptyMap()) else 0.0
+        fun pool(): List<Meal> {
+            val unused = meals.filter { meal -> chosen.none { it.meal.id == meal.id } }
+            val safe = unused.filter { meal -> tags(meal).none { (normalized[it]?.affinityScore ?: 0) <= -4 } }.ifEmpty { unused }
+            return if (complete && calories != null) safe.filter { it.calories <= calories.coerceAtLeast(0) }.ifEmpty { safe } else safe
         }
-
-        val caloriesLeft = dayEntry.remainingCalories
-            ?: (dayEntry.calorieTarget - (dayEntry.caloriesEaten.toIntOrNull() ?: 0))
-        val proteinLeft = dayEntry.remainingProtein
-            ?: (dayEntry.proteinTarget - (dayEntry.proteinEaten.toIntOrNull() ?: 0))
-        val goal = dayEntry.goal
-
-        return meals
-            .map { meal ->
-                val score = scoreMeal(meal, caloriesLeft, proteinLeft, goal, preferences)
-                RecommendedMeal(
-                    meal = meal,
-                    reason = buildReason(meal, caloriesLeft, proteinLeft, goal, preferences)
-                ) to score
+        fun best(options: List<Meal>, comparator: Comparator<Meal>): Meal = options.sortedBy { it.id }.maxWithOrNull(comparator)!!
+        fun add(meal: Meal, category: String) {
+            val matched = tags(meal).filter { (normalized[it]?.affinityScore ?: 0) > 0 }.sortedWith(compareByDescending<String> { normalized[it]?.affinityScore ?: 0 }.thenBy { it })
+            val unknown = (tags(meal) - normalized.keys).sorted()
+            var reason = when (category) {
+                "familiar" -> "Previously saved as eaten; rotated from your meal history."
+                "personalized" -> "Matches ${matched.joinToString()}; net tag affinity +${affinity(meal)}."
+                "explore" -> "Not saved before; unlearned tags: ${unknown.joinToString()}."
+                "variety" -> "Variety pick; no stronger eligible discovery option remains."
+                else -> "Nutrition/availability match; no separate eligible familiar or positive-affinity pick for this slot."
             }
-            .sortedByDescending { it.second }
-            .map { it.first }
-            .take(3)
+            if (complete && calories != null && meal.calories > calories.coerceAtLeast(0)) reason += " Above the remaining calorie budget."
+            if (tags(meal).any { (normalized[it]?.affinityScore ?: 0) <= -4 }) reason += " Contains a disliked tag; limited alternatives remain."
+            chosen.add(RecommendedMeal(meal, reason, category))
+        }
+        val available = pool().associateBy { it.id }
+        val familiar = mealHistoryIds.firstNotNullOfOrNull { available[it] }
+        if (familiar != null) add(familiar, "familiar")
+        val preferred = best(pool(), compareBy<Meal> { affinity(it) }.thenBy { nutrition(it) })
+        add(preferred, if (affinity(preferred) > 0) "personalized" else "nutrition")
+        if (familiar == null) add(best(pool(), compareBy<Meal> { nutrition(it) }.thenBy { affinity(it) }), "nutrition")
+        val novel = best(pool(), compareBy<Meal> { it.id !in mealHistoryIds }.thenBy { (tags(it) - normalized.keys).size }.thenBy { affinity(it) }.thenBy { nutrition(it) })
+        add(novel, if (novel.id !in mealHistoryIds && (tags(novel) - normalized.keys).isNotEmpty()) "explore" else "variety")
+        return chosen
     }
 
     // 195B Weeks 5-6: Filtering respects explicit negative feedback first and hard calorie fit when enough alternatives exist.
@@ -64,7 +74,7 @@ object RecommendationEngine {
         val caloriesLeft = dayEntry?.remainingCalories
             ?: dayEntry?.calorieTarget?.minus(dayEntry.caloriesEaten.toIntOrNull() ?: 0)
 
-        if (caloriesLeft != null) {
+        if (dayEntry?.calorieTarget != null && dayEntry.proteinTarget != null && caloriesLeft != null) {
             val withinBudget = preferenceFiltered.filter { it.calories <= caloriesLeft.coerceAtLeast(0) }
             if (withinBudget.size >= 3) return withinBudget
         }
@@ -117,59 +127,4 @@ object RecommendationEngine {
         return score
     }
 
-    private fun buildReason(
-        meal: Meal,
-        caloriesLeft: Int,
-        proteinLeft: Int,
-        goal: String,
-        // 195B Weeks 5-6: Recommendation copy can explain when a meal matches learned preferences.
-        preferences: Map<String, TagPreference>
-    ): String {
-        val calorieFit = if (meal.calories <= caloriesLeft) {
-            "fits within today's remaining calories"
-        } else {
-            "is slightly above today's remaining calories but is kept for comparison"
-        }
-
-        val proteinFit = when {
-            proteinLeft <= 0 -> "protein is already on target"
-            meal.protein >= proteinLeft -> "helps fully close the remaining protein gap"
-            else -> "helps partially close the remaining protein gap"
-        }
-
-        val goalNote = when (goal) {
-            "Lose Weight" -> "It is being ranked with a fat-loss bias."
-            "Gain Muscle" -> "It is being ranked with a muscle-gain bias."
-            else -> "It is being ranked for maintenance."
-        }
-
-        // 195B Weeks 5-6: Only positive learned tags are surfaced as personalization rationale.
-        val matchedPreferences = meal.tags
-            .filter { tag -> (preferences[tag.lowercase()]?.affinityScore ?: 0) > 0 }
-            .sortedByDescending { tag -> preferences[tag.lowercase()]?.affinityScore ?: 0 }
-            .take(2)
-
-        val preferenceNote = if (matchedPreferences.isEmpty()) {
-            ""
-        } else {
-            " It also matches your learned preferences for ${matchedPreferences.joinToString(" and ")}."
-        }
-
-        return "${meal.name} $calorieFit and $proteinFit. $goalNote$preferenceNote"
-    }
-
-    // 195B Weeks 5-6: Sample mode can still acknowledge prior preferences when a selected day has no nutrition targets.
-    private fun buildSampleReason(
-        meal: Meal,
-        preferences: Map<String, TagPreference>
-    ): String {
-        val matchedPreferences = meal.tags
-            .filter { tag -> (preferences[tag.lowercase()]?.affinityScore ?: 0) > 0 }
-            .take(2)
-        return if (matchedPreferences.isEmpty()) {
-            "Sample recommendation shown until daily calorie and protein targets are saved."
-        } else {
-            "Sample recommendation that also matches your learned preferences for ${matchedPreferences.joinToString(" and ")}."
-        }
-    }
 }

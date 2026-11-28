@@ -31,10 +31,15 @@ class RecommendationRequest(BaseModel):
     # 195B Weeks 5-6: Preference context is optional for backward compatibility with older Android builds.
     tagPreferences: list[TagPreferenceContext] = Field(default_factory=list)
 
+    # 195B Week 10 recommendation revision: IDs ordered least recently recommended first.
+    mealHistoryIds: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def require_three_candidates(self) -> "RecommendationRequest":
-        if len(self.candidates) < 3:
+        if len({meal.id for meal in self.candidates}) < 3:
             raise ValueError("At least three candidate meals are required.")
+        if len({meal.id for meal in self.candidates}) != len(self.candidates):
+            raise ValueError("Candidate meal IDs must be unique.")
         return self
 
 
@@ -52,6 +57,7 @@ class MealRanking(BaseModel):
 # 195B Weeks 3-4: Response includes catalog-controlled nutrition values plus the GPT explanation.
 class RecommendedMealResponse(MealCandidate):
     reason: str
+    category: str = "nutrition"
 
 
 # 195B Weeks 3-4: Source and message fields expose fallback behavior to the Android UI.

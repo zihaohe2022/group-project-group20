@@ -11,6 +11,7 @@ interface RecommendationRepository {
         date: LocalDate,
         dayEntry: DayEntry?,
         // 195B Weeks 5-6: Learned preferences travel through the same abstraction as nutrition context.
-        preferences: Map<String, TagPreference> = emptyMap()
+        preferences: Map<String, TagPreference> = emptyMap(),
+        mealHistoryIds: List<String> = emptyList()
     ): RecommendationResult
 }
