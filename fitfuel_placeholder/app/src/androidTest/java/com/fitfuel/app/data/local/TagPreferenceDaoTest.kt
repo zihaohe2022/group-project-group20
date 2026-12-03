@@ -55,4 +55,35 @@ class TagPreferenceDaoTest {
         assertEquals(20, stored.getValue("quick").affinityScore)
         assertEquals(-20, stored.getValue("spicy").affinityScore)
     }
+    // 195B Week 10: Individual feedback preserves saved-tag history and does not change other tags.
+    @Test
+    fun retrospectiveFeedbackIsScopedToSavedTag() = runBlocking {
+        dao.recordPositive(listOf("Italian", "savory"))
+        dao.recordNegative(listOf("rejected-only"))
+        dao.recordTagFeedback(" ITALIAN ", loved = false)
+        var stored = dao.getAll().associateBy { it.tag }
+        assertEquals(-2, stored.getValue("italian").affinityScore)
+        assertEquals(1, stored.getValue("italian").positiveSignals)
+        assertEquals(1, stored.getValue("italian").negativeSignals)
+        assertEquals(2, stored.getValue("savory").affinityScore)
+        dao.recordTagFeedback("italian", loved = true)
+        dao.recordTagFeedback("rejected-only", loved = true)
+        dao.recordTagFeedback("unknown", loved = true)
+        stored = dao.getAll().associateBy { it.tag }
+        assertEquals(2, stored.getValue("italian").affinityScore)
+        assertEquals(2, stored.getValue("italian").positiveSignals)
+        assertEquals(-2, stored.getValue("rejected-only").affinityScore)
+        assertEquals(false, stored.containsKey("unknown"))
+    }
+
+    @Test
+    fun retrospectiveFeedbackCanReachBothBoundsAndRecover() = runBlocking {
+        dao.recordPositive(listOf("spicy"))
+        repeat(20) { dao.recordTagFeedback("spicy", loved = false) }
+        assertEquals(-20, dao.getAll().single().affinityScore)
+        repeat(20) { dao.recordTagFeedback("spicy", loved = true) }
+        assertEquals(20, dao.getAll().single().affinityScore)
+        dao.recordTagFeedback("spicy", loved = false)
+        assertEquals(16, dao.getAll().single().affinityScore)
+    }
 }

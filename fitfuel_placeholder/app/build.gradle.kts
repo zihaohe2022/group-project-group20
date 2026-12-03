@@ -13,9 +13,9 @@ android {
         applicationId = "com.fitfuel.app"
         minSdk = 24
         targetSdk = 35
-        // 195B Weeks 7-8 (v0.5.0): Version metadata now identifies the testing/performance milestone build.
-        versionCode = 5
-        versionName = "0.5.0"
+        // 195B Week 10: UI refinement and retrospective tag feedback.
+        versionCode = 7
+        versionName = "0.6.1"
 
         // 195B Weeks 3-4: Android emulator reaches the host FastAPI server through 10.0.2.2.
         buildConfigField("String", "BACKEND_BASE_URL", "\"http://10.0.2.2:8000/\"")

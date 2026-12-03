@@ -28,7 +28,7 @@ class OfflineDayEntryRepositoryTest {
         database = Room.inMemoryDatabaseBuilder(context, FitFuelDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repository = OfflineDayEntryRepository(database.dayEntryDao())
+        repository = OfflineDayEntryRepository(database.dayEntryDao(), database)
     }
 
     @After
@@ -69,5 +69,21 @@ class OfflineDayEntryRepositoryTest {
         assertEquals("100", saved.proteinEaten)
         assertEquals(700, saved.remainingCalories)
         assertEquals(50, saved.remainingProtein)
+    }
+    @Test
+    fun mealHistoryDeduplicatesAndRotates() = runBlocking {
+        val date = LocalDate.of(2026, 11, 28)
+        val first = Meal("a", "A", 300, 20, listOf("rice"), "A", "A")
+        val second = Meal("b", "B", 400, 25, listOf("seafood"), "B", "B")
+        repository.addMeal(date, first)
+        repository.addMeal(date, second)
+        repository.addMeal(date, first)
+        assertEquals(listOf("a", "b"), repository.mealHistoryIds())
+        repository.markFamiliarShown("a")
+        assertEquals(listOf("b", "a"), repository.mealHistoryIds())
+        repository.addMeal(date, first)
+        assertEquals(listOf("b", "a"), repository.mealHistoryIds())
+        repository.markFamiliarShown("b")
+        assertEquals(listOf("a", "b"), repository.mealHistoryIds())
     }
 }

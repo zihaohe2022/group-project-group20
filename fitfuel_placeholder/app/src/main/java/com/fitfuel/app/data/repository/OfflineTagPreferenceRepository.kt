@@ -26,4 +26,8 @@ class OfflineTagPreferenceRepository(
     override suspend fun recordDismissedMeal(meal: Meal) {
         tagPreferenceDao.recordNegative(meal.tags)
     }
+
+    override suspend fun recordTagFeedback(tag: String, loved: Boolean) {
+        tagPreferenceDao.recordTagFeedback(tag, loved)
+    }
 }

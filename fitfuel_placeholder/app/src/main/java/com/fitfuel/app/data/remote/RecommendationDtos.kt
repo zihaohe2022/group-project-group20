@@ -15,7 +15,8 @@ data class RecommendationRequestDto(
     val hasUserData: Boolean,
     val candidates: List<MealCandidateDto>,
     // 195B Weeks 5-6: Persistent tag affinities let backend and GPT personalize rankings without storing them server-side yet.
-    val tagPreferences: List<TagPreferenceDto> = emptyList()
+    val tagPreferences: List<TagPreferenceDto> = emptyList(),
+    val mealHistoryIds: List<String> = emptyList()
 )
 
 // 195B Weeks 3-4: Candidate meals are supplied by the Android catalog so backend and app stay synchronized.
@@ -53,7 +54,8 @@ data class RecommendedMealDto(
     val tags: List<String>,
     val emoji: String,
     val description: String,
-    val reason: String
+    val reason: String,
+    val category: String? = null
 )
 
 // 195B Weeks 3-4: Converts current day state and the local meal catalog into the backend request contract.
@@ -62,7 +64,8 @@ fun buildRecommendationRequest(
     dayEntry: DayEntry?,
     meals: List<Meal>,
     // 195B Weeks 5-6: Request builder includes only persisted preference state, keeping preference learning deterministic.
-    preferences: Map<String, TagPreference> = emptyMap()
+    preferences: Map<String, TagPreference> = emptyMap(),
+    mealHistoryIds: List<String> = emptyList()
 ): RecommendationRequestDto {
     val hasUserData = dayEntry?.calorieTarget != null && dayEntry.proteinTarget != null
     val remainingCalories = dayEntry?.remainingCalories
@@ -97,7 +100,8 @@ fun buildRecommendationRequest(
                     positiveSignals = preference.positiveSignals,
                     negativeSignals = preference.negativeSignals
                 )
-            }
+            },
+        mealHistoryIds = mealHistoryIds
     )
 }
 
@@ -114,7 +118,8 @@ fun RecommendationResponseDto.toDomain(): RecommendationResult = RecommendationR
                 emoji = item.emoji,
                 description = item.description
             ),
-            reason = item.reason
+            reason = item.reason,
+            category = item.category ?: "nutrition"
         )
     },
     source = source,

@@ -14,7 +14,7 @@ Windows PowerShell:
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 macOS/Linux:
@@ -22,7 +22,7 @@ macOS/Linux:
 ```bash
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+test -f .env || cp .env.example .env
 ```
 
 Add the server-side API key to `.env`:
@@ -74,3 +74,11 @@ Tests disable OpenAI calls and verify health, sample recommendations, goal-aware
 ```bash
 pytest
 ```
+
+## Week 10 — v0.6.0
+
+The archive already contains `backend/.env` with an empty key and `OPENAI_ENABLED=true`. Fill in your key and restart the server. No key is required for deterministic fallback. The settings loader now locates `.env` relative to the backend directory. The API request schema is unchanged: Love and Dislike update `tagPreferences` on the Android client, and the backend uses the new scores on the next request. The backend suite now includes a regression test for a saved tag transitioning from disliked to loved.
+
+
+### v0.6.1 recommendation policy
+The backend accepts optional `mealHistoryIds` ordered least recently shown first, along with `tagPreferences`. It selects distinct familiar, tag-weighted, and discovery meals in code, using nutrition/variety substitutions as needed. OpenAI provides explanations only; the returned `category` field labels each card. Start the updated server with the existing instructions above.

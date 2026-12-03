@@ -1,5 +1,4 @@
 import json
-import random
 from math import fabs
 from typing import Any
 
@@ -25,146 +24,120 @@ class RecommendationService:
             self._client = AsyncOpenAI(api_key=settings.openai_api_key)
 
     async def recommend(self, request: RecommendationRequest) -> RecommendationResponse:
-        # 195B Weeks 5-6: Filtering is shared by sample, GPT, and deterministic paths so disliked tags stay consistent.
-        candidates = self._filter_candidates(request)
-
+        # 195B Week 10 recommendation revision: enforce slots before GPT sees the request.
+        selections = self._select(request)
         if not request.hasUserData:
-            selected = random.sample(candidates, k=3)
-            return RecommendationResponse(
-                recommendations=[
-                    self._to_response(
-                        meal,
-                        self._sample_reason(meal, request),
-                    )
-                    for meal in selected
-                ],
-                source="sample",
-                message="Save a Daily entry to receive goal-aware GPT rankings; learned meal preferences are already applied.",
-            )
-
+            return self._response(request, selections, "sample", "Save daily targets for nutrition-aware choices. Your meal history and tags are already used.")
         if self._client is not None:
             try:
-                return await self._recommend_with_openai(request, candidates)
+                return await self._recommend_with_openai(request, selections)
             except Exception:
-                return self._fallback_response(
-                    request,
-                    candidates,
-                    message="OpenAI request failed; personalized deterministic backend ranking was used.",
-                )
+                return self._response(request, selections, "backend_fallback", "OpenAI request failed; the same three personalized slots are available locally on the backend.")
+        return self._response(request, selections, "backend_fallback", "OpenAI unavailable; deterministic recommendation slots were used.")
 
-        return self._fallback_response(
-            request,
-            candidates,
-            message="OPENAI_API_KEY is not configured; personalized deterministic backend ranking was used.",
-        )
+    @classmethod
+    def _select(cls, request: RecommendationRequest) -> list[tuple[MealCandidate, str]]:
+        # All modes share this selection policy. No model can replace the chosen IDs.
+        candidates = list({meal.id: meal for meal in cls._filter_candidates(request)}.values())
+        prefs = cls._preference_scores(request)
+        history = list(dict.fromkeys(request.mealHistoryIds))
+        chosen: list[tuple[MealCandidate, str]] = []
 
-    # 195B Weeks 3-4: Structured Outputs lets the backend parse a typed ranking instead of free-form text.
-    async def _recommend_with_openai(
-        self,
-        request: RecommendationRequest,
-        # 195B Weeks 5-6: GPT only sees candidates that passed deterministic preference/nutrition filtering.
-        candidates: list[MealCandidate],
-    ) -> RecommendationResponse:
-        candidate_payload = [
-            {
-                "id": meal.id,
-                "name": meal.name,
-                "calories": meal.calories,
-                "protein": meal.protein,
-                "tags": meal.tags,
-            }
-            for meal in candidates
-        ]
+        def tags(meal: MealCandidate) -> set[str]:
+            return {tag.strip().lower() for tag in meal.tags if tag.strip()}
 
-        # 195B Weeks 5-6: Positive and negative tag scores are explicit prompt context rather than implicit model memory.
-        preference_payload = [
-            {
-                "tag": preference.tag,
-                "affinityScore": preference.affinityScore,
-                "positiveSignals": preference.positiveSignals,
-                "negativeSignals": preference.negativeSignals,
-            }
-            for preference in request.tagPreferences
-            if preference.affinityScore != 0
-        ]
+        def affinity(meal: MealCandidate) -> int:
+            return sum(prefs.get(tag, 0) for tag in tags(meal))
 
+        def nutrition(meal: MealCandidate) -> float:
+            if not request.hasUserData:
+                return 0.0
+            return cls._score(meal, request) - sum(prefs.get(tag.lower(), 0) for tag in meal.tags) * 25.0
+
+        def pool() -> list[MealCandidate]:
+            unused = [meal for meal in candidates if meal.id not in {item.id for item, _ in chosen}]
+            safe = [meal for meal in unused if not any(prefs.get(tag, 0) <= -4 for tag in tags(meal))]
+            unused = safe or unused
+            if request.hasUserData and request.remainingCalories is not None:
+                fit = [meal for meal in unused if meal.calories <= max(request.remainingCalories, 0)]
+                unused = fit or unused
+            return unused
+
+        def best(options: list[MealCandidate], key):
+            # Stable ID tie-breaker (ascending) on both platforms.
+            return max(sorted(options, key=lambda meal: meal.id), key=key)
+
+        # Familiar slot uses actual eaten meal IDs and persisted least-recently-shown order.
+        available = {meal.id: meal for meal in pool()}
+        familiar = next((available[mid] for mid in history if mid in available), None)
+        if familiar is not None:
+            chosen.append((familiar, "familiar"))
+
+        # Personalization is lexicographic: net tag affinity wins, nutrition breaks ties.
+        options = pool()
+        preferred = best(options, lambda meal: (affinity(meal), nutrition(meal)))
+        chosen.append((preferred, "personalized" if affinity(preferred) > 0 else "nutrition"))
+
+        # If history is missing/ineligible, fill its slot honestly with a nutrition match.
+        if familiar is None:
+            options = pool()
+            extra = best(options, lambda meal: (nutrition(meal), affinity(meal)))
+            chosen.append((extra, "nutrition"))
+
+        # Discovery prioritizes meals not eaten before and tags without any recorded feedback.
+        options = pool()
+        novel = best(options, lambda meal: (meal.id not in history, len(tags(meal) - prefs.keys()), affinity(meal), nutrition(meal)))
+        category = "explore" if novel.id not in history and tags(novel) - prefs.keys() else "variety"
+        chosen.append((novel, category))
+        return chosen
+
+    @classmethod
+    def _slot_reason(cls, meal: MealCandidate, category: str, request: RecommendationRequest) -> str:
+        prefs = cls._preference_scores(request)
+        tags = {tag.strip().lower() for tag in meal.tags if tag.strip()}
+        net = sum(prefs.get(tag, 0) for tag in tags)
+        matched = sorted((tag for tag in tags if prefs.get(tag, 0) > 0), key=lambda tag: (-prefs[tag], tag))
+        unknown = sorted(tags - prefs.keys())
+        if category == "familiar":
+            reason = "Previously saved as eaten; rotated from your meal history."
+        elif category == "personalized":
+            reason = f"Matches {', '.join(matched)}; net tag affinity {net:+d}."
+        elif category == "explore":
+            reason = f"Not saved before; unlearned tags: {', '.join(unknown)}."
+        elif category == "variety":
+            reason = "Variety pick; no stronger eligible discovery option remains."
+        else:
+            reason = "Nutrition/availability match; no separate eligible familiar or positive-affinity pick for this slot."
+        if request.hasUserData and request.remainingCalories is not None and meal.calories > max(request.remainingCalories, 0):
+            reason += " Above the remaining calorie budget."
+        if any(prefs.get(tag, 0) <= -4 for tag in tags):
+            reason += " Contains a disliked tag; limited alternatives remain."
+        return reason
+
+    @classmethod
+    def _response(cls, request, selections, source, message, explanations=None):
+        return RecommendationResponse(
+            recommendations=[RecommendedMealResponse(**meal.model_dump(), category=category,
+                reason=cls._slot_reason(meal, category, request) + (" " + explanations[meal.id] if explanations else ""))
+                for meal, category in selections], source=source, message=message)
+
+    async def _recommend_with_openai(self, request, selections):
+        # GPT explains the fixed selections; it cannot substitute breakfast or unrelated meals.
         response = await self._client.responses.parse(
             model=self._settings.openai_model,
-            input=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You rank existing FitFuel meals. Select exactly three distinct meal IDs. "
-                        "Never invent or alter calories, protein, names, or IDs. Nutrition constraints "
-                        "have priority: favor meals within remaining calories and meals that help close "
-                        "the protein gap while respecting the fitness goal. After nutritional fit, use "
-                        "tag affinity: positive scores indicate preferences and negative scores indicate "
-                        "dislikes. Do not treat preference scores as permission to violate nutrition bounds. "
-                        "Keep each reason concise and mention a matching preference when relevant."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "date": request.date,
-                            "goal": request.goal,
-                            "remainingCalories": request.remainingCalories,
-                            "remainingProtein": request.remainingProtein,
-                            "tagPreferences": preference_payload,
-                            "candidates": candidate_payload,
-                        }
-                    ),
-                },
-            ],
+            input=[{"role": "system", "content": "Explain exactly the three preselected FitFuel meals. Return their exact IDs, once each, with a short nutrition or flavor explanation. Do not substitute meals or invent nutrition facts, preferences, or history."},
+                   {"role": "user", "content": json.dumps({"goal": request.goal, "remainingCalories": request.remainingCalories,
+                    "remainingProtein": request.remainingProtein, "tagPreferences": self._preference_scores(request),
+                    "selections": [{**meal.model_dump(), "category": category} for meal, category in selections]})}],
             text_format=MealRanking,
         )
-
         ranking = response.output_parsed
-        if ranking is None:
-            raise ValueError("OpenAI returned no parsed ranking.")
-
-        candidate_by_id = {meal.id: meal for meal in candidates}
-        selected_ids = [choice.mealId for choice in ranking.choices]
-        if len(set(selected_ids)) != 3 or any(meal_id not in candidate_by_id for meal_id in selected_ids):
-            raise ValueError("OpenAI returned unknown or duplicate meal IDs.")
-
-        # 195B Weeks 5-6: Response reports how many learned tags were available to the model for transparency.
-        learned_count = sum(1 for preference in request.tagPreferences if preference.affinityScore != 0)
-        return RecommendationResponse(
-            recommendations=[
-                self._to_response(candidate_by_id[choice.mealId], choice.reason)
-                for choice in ranking.choices
-            ],
-            source="openai",
-            message=(
-                f"Ranked with {self._settings.openai_model} using current daily targets and "
-                f"{learned_count} learned tag preference(s)."
-            ),
-        )
-
-    # 195B Weeks 3-4: Backend fallback preserves useful recommendations during setup or API outages.
-    def _fallback_response(
-        self,
-        request: RecommendationRequest,
-        # 195B Weeks 5-6: The fallback ranks the same pre-filtered catalog used by GPT.
-        candidates: list[MealCandidate],
-        message: str,
-    ) -> RecommendationResponse:
-        ranked = sorted(
-            candidates,
-            key=lambda meal: self._score(meal, request),
-            reverse=True,
-        )[:3]
-
-        return RecommendationResponse(
-            recommendations=[
-                self._to_response(meal, self._fallback_reason(meal, request))
-                for meal in ranked
-            ],
-            source="backend_fallback",
-            message=message,
-        )
+        if ranking is None or len(ranking.choices) != 3:
+            raise ValueError("Missing explanations")
+        explanations = {choice.mealId: choice.reason for choice in ranking.choices}
+        if set(explanations) != {meal.id for meal, _ in selections}:
+            raise ValueError("OpenAI changed selected meal IDs")
+        return self._response(request, selections, "openai", f"Three deterministic slots with explanations from {self._settings.openai_model}.", explanations)
 
     # 195B Weeks 5-6: Strongly disliked tags are excluded when at least three alternatives remain; calorie fit is then enforced when possible.
     @classmethod
@@ -225,50 +198,3 @@ class RecommendationService:
         score += sum(preference_scores.get(tag.lower(), 0) for tag in meal.tags) * 25.0
         return score
 
-    # 195B Weeks 3-4: Fallback explanations remain human-readable in the same UI as GPT output.
-    @classmethod
-    def _fallback_reason(cls, meal: MealCandidate, request: RecommendationRequest) -> str:
-        calorie_note = (
-            "fits the remaining calorie budget"
-            if meal.calories <= max(request.remainingCalories or 0, 0)
-            else "is the closest available comparison above the remaining calorie budget"
-        )
-        protein_note = (
-            "provides strong protein support"
-            if meal.protein >= max((request.remainingProtein or 0) // 2, 1)
-            else "provides some protein toward the remaining target"
-        )
-
-        # 195B Weeks 5-6: Fallback rationale surfaces the strongest matching learned preferences.
-        preference_scores = cls._preference_scores(request)
-        matched = sorted(
-            [tag for tag in meal.tags if preference_scores.get(tag.lower(), 0) > 0],
-            key=lambda tag: preference_scores.get(tag.lower(), 0),
-            reverse=True,
-        )[:2]
-        preference_note = (
-            f" It also matches your learned preference for {', '.join(matched)}."
-            if matched
-            else ""
-        )
-        return (
-            f"{meal.name} {calorie_note} and {protein_note} for the "
-            f"{request.goal or 'current'} goal.{preference_note}"
-        )
-
-    # 195B Weeks 5-6: Sample explanations can acknowledge persisted preferences even before the selected day is configured.
-    @classmethod
-    def _sample_reason(cls, meal: MealCandidate, request: RecommendationRequest) -> str:
-        preference_scores = cls._preference_scores(request)
-        matched = [tag for tag in meal.tags if preference_scores.get(tag.lower(), 0) > 0][:2]
-        if matched:
-            return (
-                "Sample recommendation shown until daily targets are saved; it also matches your "
-                f"learned preference for {', '.join(matched)}."
-            )
-        return "Sample recommendation shown until daily calorie and protein targets are saved."
-
-    # 195B Weeks 3-4: Catalog nutrition is copied unchanged into the response after ranking.
-    @staticmethod
-    def _to_response(meal: MealCandidate, reason: str) -> RecommendedMealResponse:
-        return RecommendedMealResponse(**meal.model_dump(), reason=reason)

@@ -42,6 +42,7 @@ import com.fitfuel.app.ui.state.RecommendationUiState
 
 @Composable
 fun RecommendationScreen(
+    isActive: Boolean,
     selectedDateLabel: String,
     currentEntry: DayEntry?,
     // 195B Weeks 3-4: Screen renders asynchronous recommendation state owned by the ViewModel.
@@ -56,9 +57,10 @@ fun RecommendationScreen(
     // 195B Weeks 5-6: Explicit negative feedback teaches the tag system and triggers re-ranking.
     onDismissRecommendation: (Meal) -> Unit
 ) {
-    // 195B Weeks 3-4: Recommendations refresh whenever the selected date or its saved nutrition data changes.
-    LaunchedEffect(selectedDateLabel, currentEntry) {
-        onRequestRecommendations()
+    // 195B Week 10: Re-rank when a saved tag is edited, including when returning from User.
+    // Only request recommendations when this pager page is active.
+    LaunchedEffect(isActive, selectedDateLabel, currentEntry, tagPreferences) {
+        if (isActive) onRequestRecommendations()
     }
 
     var selectedMeal by remember { mutableStateOf<RecommendedMeal?>(null) }
@@ -86,9 +88,9 @@ fun RecommendationScreen(
 
         Text(
             text = if (currentEntry?.calorieTarget == null || currentEntry.proteinTarget == null) {
-                "No full day data yet. Showing 3 sample meals."
+                "No full day targets yet. Showing personalized sample choices."
             } else {
-                "Meals are ranked against today's remaining calorie and protein needs."
+                "Three choices balance familiar meals, your favorite tags, and discovery."
             },
             style = MaterialTheme.typography.bodyMedium
         )
@@ -109,7 +111,8 @@ fun RecommendationScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Recommendation source: ${source.replace('_', ' ')}",
-                style = MaterialTheme.typography.labelMedium
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary
             )
         }
 
@@ -208,7 +211,7 @@ private fun MealCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(150.dp)
-                    .background(Color(0xFFFFE5E5)),
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -219,6 +222,18 @@ private fun MealCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // 195B Week 10 recommendation revision: explain the purpose of each slot on its card.
+            Text(
+                text = when (recommendedMeal.category) {
+                    "familiar" -> "Familiar favorite"
+                    "personalized" -> "Picked for your tags"
+                    "explore" -> "Try something new"
+                    "variety" -> "Variety pick"
+                    else -> "Nutrition match"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary
+            )
             Text(
                 text = recommendedMeal.meal.name,
                 style = MaterialTheme.typography.titleLarge,
@@ -238,6 +253,8 @@ private fun MealCard(
                 text = recommendedMeal.meal.tags.joinToString(" • "),
                 style = MaterialTheme.typography.labelMedium
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = recommendedMeal.reason, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
