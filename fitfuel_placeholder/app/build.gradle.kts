@@ -1,9 +1,23 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.kapt")
 }
+
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+val backendBaseUrl = localProperties.getProperty(
+    "backend.baseUrl",
+    "http://10.0.2.2:8000/"
+)
 
 android {
     namespace = "com.fitfuel.app"
@@ -18,7 +32,9 @@ android {
         versionName = "0.6.1"
 
         // 195B Weeks 3-4: Android emulator reaches the host FastAPI server through 10.0.2.2.
-        buildConfigField("String", "BACKEND_BASE_URL", "\"http://10.0.2.2:8000/\"")
+        // Defaults to the Android emulator host alias. Developers using a physical device
+        // can override this locally with backend.baseUrl in local.properties.
+        buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
