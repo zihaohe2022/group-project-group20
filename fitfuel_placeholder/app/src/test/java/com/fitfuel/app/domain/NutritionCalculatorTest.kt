@@ -45,6 +45,34 @@ class NutritionCalculatorTest {
     }
 
     @Test
+    fun veryLowBodyValuesStillProduceConsistentCalculation() {
+        val result = NutritionCalculator.calculateCalories(
+            weight = 35,
+            height = 140,
+            age = 80,
+            burned = 0,
+            goal = "Maintain",
+            sex = "Female"
+        )
+
+        assertEquals(664, result)
+    }
+
+    @Test
+    fun veryHighBodyValuesStillProduceConsistentCalculation() {
+        val result = NutritionCalculator.calculateCalories(
+            weight = 250,
+            height = 220,
+            age = 18,
+            burned = 1500,
+            goal = "Gain Muscle",
+            sex = "Male"
+        )
+
+        assertEquals(5590, result)
+    }
+
+    @Test
     fun missingRequiredBmrInputReturnsNull() {
         assertNull(
             NutritionCalculator.calculateCalories(
