@@ -9,7 +9,8 @@ import java.util.concurrent.TimeUnit
 
 // 195B Weeks 3-4: Central network factory for the local FastAPI backend.
 object FitFuelNetwork {
-    fun createRecommendationApi(): RecommendationApi {
+    // Hardware integration: one Retrofit/OkHttp instance is shared by recommendations and WHOOP.
+    private val retrofit: Retrofit by lazy {
         val logging = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC
@@ -25,11 +26,14 @@ object FitFuelNetwork {
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
 
-        return Retrofit.Builder()
+        Retrofit.Builder()
             .baseUrl(BuildConfig.BACKEND_BASE_URL)
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
-            .create(RecommendationApi::class.java)
     }
+
+    fun createRecommendationApi(): RecommendationApi = retrofit.create(RecommendationApi::class.java)
+
+    fun createWhoopApi(): WhoopApi = retrofit.create(WhoopApi::class.java)
 }

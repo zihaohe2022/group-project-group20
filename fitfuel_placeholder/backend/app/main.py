@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import Settings, get_settings
 from .models import HealthResponse, RecommendationRequest, RecommendationResponse
 from .recommendation_service import RecommendationService
+from .whoop_routes import router as whoop_router
 
 
 # 195B Weeks 3-4: FastAPI application exposes health and recommendation endpoints.
@@ -23,6 +24,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+# Hardware integration: WHOOP sign-in and daily-summary endpoints.
+app.include_router(whoop_router)
 
 
 # 195B Weeks 7-8 (v0.5.0): Reuse the OpenAI client/service for identical settings instead of rebuilding its HTTP client on every request.
@@ -59,6 +63,7 @@ async def health(settings: Settings = Depends(get_settings)) -> HealthResponse:
         status="ok",
         openaiConfigured=bool(settings.openai_enabled and settings.openai_api_key),
         model=settings.openai_model,
+        whoopConfigured=bool(settings.whoop_client_id and settings.whoop_client_secret),
     )
 
 

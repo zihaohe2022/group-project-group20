@@ -48,9 +48,14 @@ The implemented prototype supports this end-to-end flow:
 7. Save a recommended meal as eaten or dismiss it as “Not for me.”
 8. Persist meal-tag preferences so later recommendations reflect feedback.
 
-The fitness-band connection is a **documented, planned** BLE integration path —
-it is not yet implemented or tested. The app is fully usable with manual and
-sample inputs while that sensor path is developed. See
+**Wearable data (WHOOP):** a WHOOP strap can fill in calories burned, weight and
+height for a day. The backend handles WHOOP sign-in (OAuth) and the API calls, and
+the app subtracts resting energy so the daily target doesn't count it twice. This
+is optional: without WHOOP credentials the app works exactly as before. See
+[docs/whoop-integration.md](docs/whoop-integration.md).
+
+The custom fitness-band connection is a **documented, planned** BLE integration
+path. It is not yet implemented or tested. See
 [docs/hardware-fitness-band-connectivity.md](docs/hardware-fitness-band-connectivity.md).
 
 ## System Architecture
@@ -117,6 +122,8 @@ backend exposes:
 
 - `GET /health` — service + OpenAI configuration status
 - `POST /api/v1/recommendations` — ranks the candidate meals
+- `/auth/whoop/*` and `/api/v1/whoop/*` — optional WHOOP sign-in and daily sync
+  ([docs/whoop-integration.md](docs/whoop-integration.md))
 
 When OpenAI is disabled or unavailable, responses are tagged
 `source: "backend_fallback"`. If the app cannot reach the backend at all, it uses
@@ -124,7 +131,7 @@ When OpenAI is disabled or unavailable, responses are tagged
 
 ## Testing
 
-Backend (no key, no billable request — **verified: 9 passing**):
+Backend (no key, no billable request, no WHOOP account — **verified: 34 passing**):
 
 ```bash
 cd fitfuel_placeholder/backend
@@ -167,11 +174,14 @@ totals and preferences.
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | AI (optional) | Server-side OpenAI call, deterministic fallback |
 | Networking | Retrofit, Gson, OkHttp |
+| Wearables | WHOOP REST API (OAuth 2.0) via the backend |
 | Hardware (planned) | BLE GATT telemetry contract |
 | Build & tests | Gradle, JUnit, Android instrumentation, pytest |
 
 ## What’s Next
 
+- Connect WHOOP from the Android app on an emulator or phone. The backend
+  integration was verified with a real WHOOP sign-in on Dec 11, 2026.
 - Build and validate the physical BLE fitness-band integration, then feed real
   telemetry into the daily activity/calorie fields.
 - Run and harden the Android instrumented test suite on CI.

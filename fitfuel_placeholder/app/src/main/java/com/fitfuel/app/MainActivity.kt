@@ -1,6 +1,10 @@
 package com.fitfuel.app
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -50,10 +54,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fitfuel.app.domain.NutritionCalculator
+import com.fitfuel.app.domain.WhoopDayMapper
 import com.fitfuel.app.model.DayEntry
 import com.fitfuel.app.model.TagPreference
 import com.fitfuel.app.ui.RecommendationScreen
+import com.fitfuel.app.ui.WhoopCard
 import com.fitfuel.app.ui.state.FitFuelViewModel
+import com.fitfuel.app.ui.state.WhoopUiState
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -78,8 +85,24 @@ class MainActivity : ComponentActivity() {
             // 195B Weeks 3-4: ViewModel receives the FastAPI/OpenAI recommendation repository.
             (application as FitFuelApplication).recommendationRepository,
             // 195B Weeks 5-6: ViewModel receives persistent tag-preference storage for personalization.
-            (application as FitFuelApplication).tagPreferenceRepository
+            (application as FitFuelApplication).tagPreferenceRepository,
+            // Hardware integration: WHOOP connection and daily sync.
+            (application as FitFuelApplication).whoopRepository
         )
+    }
+
+    // Hardware integration: re-check WHOOP when the user comes back from the sign-in browser.
+    override fun onResume() {
+        super.onResume()
+        fitFuelViewModel.refreshWhoopStatus()
+    }
+
+    private fun openWhoopSignIn() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fitFuelViewModel.whoopLoginUrl)))
+        } catch (error: ActivityNotFoundException) {
+            Toast.makeText(this, "No browser available to sign in to WHOOP.", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     // 195B Weeks 1-2: Room-backed state is collected safely with the Activity lifecycle.
                     val uiState by fitFuelViewModel.uiState.collectAsStateWithLifecycle()
+                    val whoopState by fitFuelViewModel.whoopState.collectAsStateWithLifecycle()
                     val today = remember { LocalDate.now() }
                     val pagerState = rememberPagerState(pageCount = { 4 })
                     val scope = rememberCoroutineScope()
@@ -117,7 +141,13 @@ class MainActivity : ComponentActivity() {
                                 0 -> DailyCalculationScreen(
                                     selectedDate = uiState.selectedDate,
                                     savedEntry = uiState.dayEntries[uiState.selectedDate],
-                                    onSaveEntry = fitFuelViewModel::saveDay
+                                    onSaveEntry = fitFuelViewModel::saveDay,
+                                    whoopState = whoopState,
+                                    onConnectWhoop = ::openWhoopSignIn,
+                                    onSyncWhoop = fitFuelViewModel::syncWhoop,
+                                    onDisconnectWhoop = fitFuelViewModel::disconnectWhoop,
+                                    onCheckWhoop = fitFuelViewModel::refreshWhoopStatus,
+                                    onWhoopSyncApplied = fitFuelViewModel::onWhoopSyncApplied
                                 )
 
                                 1 -> CalendarScreen(
@@ -230,7 +260,14 @@ fun NavButton(
 fun DailyCalculationScreen(
     selectedDate: LocalDate,
     savedEntry: DayEntry?,
-    onSaveEntry: (DayEntry) -> Unit
+    onSaveEntry: (DayEntry) -> Unit,
+    // Hardware integration: WHOOP card state and actions; defaults keep the screen usable without WHOOP.
+    whoopState: WhoopUiState = WhoopUiState(),
+    onConnectWhoop: () -> Unit = {},
+    onSyncWhoop: () -> Unit = {},
+    onDisconnectWhoop: () -> Unit = {},
+    onCheckWhoop: () -> Unit = {},
+    onWhoopSyncApplied: (String) -> Unit = {}
 ) {
     var weight by remember { mutableStateOf("") }
     var height by remember { mutableStateOf("") }
@@ -250,6 +287,23 @@ fun DailyCalculationScreen(
         proteinEaten = savedEntry?.proteinEaten ?: ""
         goal = savedEntry?.goal ?: "Maintain"
         sex = savedEntry?.sex ?: "Male"
+    }
+
+    // Hardware integration: copy a fetched WHOOP day into the fields. Nothing is saved until Save Day.
+    LaunchedEffect(whoopState.pendingSync, selectedDate) {
+        val sync = whoopState.pendingSync ?: return@LaunchedEffect
+        if (sync.date != selectedDate) return@LaunchedEffect
+        val update = WhoopDayMapper.toFieldUpdate(
+            summary = sync,
+            currentWeight = weight,
+            currentHeight = height,
+            age = age,
+            sex = sex
+        )
+        update.weight?.let { weight = it }
+        update.height?.let { height = it }
+        update.caloriesBurned?.let { caloriesBurned = it }
+        onWhoopSyncApplied(update.note)
     }
 
     val calorieTarget = calculateCalories(
@@ -274,6 +328,14 @@ fun DailyCalculationScreen(
     ) {
         Text(text = "FitFuel", style = MaterialTheme.typography.headlineMedium)
         Text(text = "Selected Day: $selectedDate", style = MaterialTheme.typography.titleMedium)
+
+        WhoopCard(
+            state = whoopState,
+            onConnect = onConnectWhoop,
+            onSync = onSyncWhoop,
+            onDisconnect = onDisconnectWhoop,
+            onCheckAgain = onCheckWhoop
+        )
 
         // 195B Weeks 7-8 (v0.5.0): Input semantics tags support repeatable UI automation without depending on visible label parsing.
         NumberField("Weight (kg)", weight, "input_weight") { weight = it }

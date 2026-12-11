@@ -25,7 +25,7 @@ build:
   - "# Android: open fitfuel_placeholder/ in Android Studio and let Gradle sync, or run: cd fitfuel_placeholder && gradle wrapper && ./gradlew assembleDebug"
 
 test:
-  - "cd fitfuel_placeholder/backend && python3 -m pytest -q"   # verified: 9 passing, no API key
+  - "cd fitfuel_placeholder/backend && python3 -m pytest -q"   # verified: 34 passing, no API key or WHOOP account
   - "# Android unit tests (needs Android SDK/Gradle): cd fitfuel_placeholder && ./gradlew testDebugUnitTest"
   - "# Android instrumented/Room tests (needs emulator): cd fitfuel_placeholder && ./gradlew connectedDebugAndroidTest"
 
@@ -53,6 +53,10 @@ notes: >-
   (ignored by git); it is never placed in the Android app or committed. Backend
   tests: 9 passing, verified in mock mode on a clean machine. The Android app
   build and its instrumented Room/Compose tests must be run in Android Studio /
-  on an emulator as the final verification step. The BLE fitness-band integration
-  is documented in docs/hardware-fitness-band-connectivity.md but is not yet
-  implemented or physically tested.
+  on an emulator as the final verification step. Optional WHOOP integration
+  (docs/whoop-integration.md): the backend handles WHOOP OAuth and fills calories
+  burned, weight and height; it is unit-tested against a fake WHOOP API, was
+  verified with a real WHOOP sign-in, and needs WHOOP_CLIENT_ID/WHOOP_CLIENT_SECRET
+  in backend/.env for real use. The BLE
+  fitness-band integration is documented in docs/hardware-fitness-band-connectivity.md
+  but is not yet implemented or physically tested.

@@ -82,3 +82,12 @@ The archive already contains `backend/.env` with an empty key and `OPENAI_ENABLE
 
 ### v0.6.1 recommendation policy
 The backend accepts optional `mealHistoryIds` ordered least recently shown first, along with `tagPreferences`. It selects distinct familiar, tag-weighted, and discovery meals in code, using nutrition/variety substitutions as needed. OpenAI provides explanations only; the returned `category` field labels each card. Start the updated server with the existing instructions above.
+
+## Hardware integration — WHOOP
+
+Optional WHOOP sign-in and daily sync. With `WHOOP_CLIENT_ID` and `WHOOP_CLIENT_SECRET` in `.env`, the backend adds:
+
+- `GET /auth/whoop/login?device_id=…` and `GET /auth/whoop/callback`: the browser OAuth flow.
+- `GET /api/v1/whoop/status`, `GET /api/v1/whoop/daily?date=YYYY-MM-DD`, `POST /api/v1/whoop/disconnect`: called by the Android app with the `X-FitFuel-Device` header.
+
+Tokens are stored per device in `.whoop_tokens.json` (git-ignored) and refreshed automatically. Without credentials, the endpoints answer `503` with setup instructions, and everything else works as before. `tests/test_whoop.py` uses a fake WHOOP server, so `pytest` still needs no account or network. Full setup: [docs/whoop-integration.md](../../docs/whoop-integration.md).

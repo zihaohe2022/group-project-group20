@@ -1,8 +1,11 @@
 package com.fitfuel.app
 
 import android.app.Application
+import com.fitfuel.app.data.local.DeviceIdentity
 import com.fitfuel.app.data.local.FitFuelDatabase
 import com.fitfuel.app.data.remote.FitFuelNetwork
+import com.fitfuel.app.data.repository.RemoteWhoopRepository
+import com.fitfuel.app.data.repository.WhoopRepository
 import com.fitfuel.app.data.repository.DayEntryRepository
 import com.fitfuel.app.data.repository.OfflineDayEntryRepository
 import com.fitfuel.app.data.repository.OfflineTagPreferenceRepository
@@ -26,5 +29,14 @@ class FitFuelApplication : Application() {
     // 195B Weeks 3-4: Backend repository is created once and shared by the app ViewModel.
     val recommendationRepository: RecommendationRepository by lazy {
         RemoteRecommendationRepository(FitFuelNetwork.createRecommendationApi())
+    }
+
+    // Hardware integration: WHOOP data reaches the app through the FitFuel backend.
+    val whoopRepository: WhoopRepository by lazy {
+        RemoteWhoopRepository(
+            api = FitFuelNetwork.createWhoopApi(),
+            deviceId = DeviceIdentity.get(this),
+            backendBaseUrl = BuildConfig.BACKEND_BASE_URL
+        )
     }
 }
