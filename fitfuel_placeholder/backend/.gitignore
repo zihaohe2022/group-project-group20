@@ -1,5 +1,8 @@
 # 195B Weeks 3-4: Backend secrets and virtual environments stay local.
 .env
+# Hardware integration: per-device WHOOP OAuth tokens.
+.whoop_tokens.json
+.whoop_tokens.json.tmp
 .venv/
 __pycache__/
 .pytest_cache/

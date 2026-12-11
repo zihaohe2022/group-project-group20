@@ -72,3 +72,30 @@ class HealthResponse(BaseModel):
     status: str
     openaiConfigured: bool
     model: str
+    # Hardware integration: true when WHOOP client credentials are present in backend/.env.
+    whoopConfigured: bool = False
+
+
+# Hardware integration: connection state for one FitFuel install (identified by X-FitFuel-Device).
+class WhoopStatusResponse(BaseModel):
+    configured: bool
+    connected: bool
+
+
+# Hardware integration: one WHOOP day (physiological cycle) mapped to FitFuel's units.
+# totalCalories is WHOOP's energy expenditure for the cycle (kilojoule / 4.184). The Android app
+# subtracts its own resting (BMR) estimate for cycleHours before filling "Calories Burned".
+class WhoopDailySummary(BaseModel):
+    date: str
+    cycleId: int | None = None
+    scoreState: str | None = None
+    cycleInProgress: bool = False
+    cycleHours: float | None = None
+    totalCalories: int | None = None
+    strain: float | None = None
+    averageHeartRate: int | None = None
+    recoveryScore: int | None = None
+    restingHeartRate: int | None = None
+    weightKg: float | None = None
+    heightCm: int | None = None
+    message: str | None = None

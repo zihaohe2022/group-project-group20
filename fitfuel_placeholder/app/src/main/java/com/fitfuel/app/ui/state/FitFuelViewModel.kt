@@ -6,14 +6,20 @@ import androidx.lifecycle.viewModelScope
 import com.fitfuel.app.data.repository.DayEntryRepository
 import com.fitfuel.app.data.repository.RecommendationRepository
 import com.fitfuel.app.data.repository.TagPreferenceRepository
+import com.fitfuel.app.data.repository.WhoopConnection
+import com.fitfuel.app.data.repository.WhoopRepository
+import com.fitfuel.app.data.repository.WhoopSyncResult
 import com.fitfuel.app.model.DayEntry
 import com.fitfuel.app.model.Meal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -24,9 +30,17 @@ class FitFuelViewModel(
     // 195B Weeks 3-4: Recommendation requests are delegated through a backend-aware repository.
     private val recommendationRepository: RecommendationRepository,
     // 195B Weeks 5-6: Preference learning is isolated behind its own persistence repository.
-    private val tagPreferenceRepository: TagPreferenceRepository
+    private val tagPreferenceRepository: TagPreferenceRepository,
+    // Hardware integration: WHOOP connection and daily sync through the FitFuel backend.
+    private val whoopRepository: WhoopRepository
 ) : ViewModel() {
     private val selectedDate = MutableStateFlow(LocalDate.now())
+    // Hardware integration: kept apart from uiState so WHOOP network calls never block Room updates.
+    private val _whoopState = MutableStateFlow(WhoopUiState())
+    val whoopState: StateFlow<WhoopUiState> = _whoopState.asStateFlow()
+    val whoopLoginUrl: String get() = whoopRepository.loginUrl
+    private var whoopStatusJob: Job? = null
+    private var whoopSyncJob: Job? = null
     private val displayedMonth = MutableStateFlow(YearMonth.now())
     // 195B Weeks 3-4: Separate flow prevents network loading from blocking Room updates.
     private val recommendationState = MutableStateFlow(RecommendationUiState())
@@ -68,6 +82,88 @@ class FitFuelViewModel(
         recommendationState.value = RecommendationUiState()
         // 195B Weeks 7-8 (v0.5.0): Date changes invalidate the cached recommendation request signature.
         lastRecommendationRequestKey = null
+        // Hardware integration: a WHOOP day fetched for another date must not land on this one.
+        val syncWasRunning = whoopSyncJob?.isActive == true
+        whoopSyncJob?.cancel()
+        _whoopState.update {
+            it.copy(isBusy = if (syncWasRunning) false else it.isBusy, pendingSync = null, message = null)
+        }
+    }
+
+    // Hardware integration: called on launch and whenever the app returns from the WHOOP sign-in browser.
+    fun refreshWhoopStatus() {
+        if (whoopStatusJob?.isActive == true || whoopSyncJob?.isActive == true) return
+        whoopStatusJob = viewModelScope.launch {
+            val connection = whoopRepository.status()
+            _whoopState.update { current ->
+                current.copy(
+                    status = connection.toStatus(),
+                    message = (connection as? WhoopConnection.Unavailable)?.message
+                        ?: current.message.takeIf { current.status != WhoopStatus.Unavailable }
+                )
+            }
+        }
+    }
+
+    // Hardware integration: fetches the selected day; the Daily screen applies it and the user saves.
+    fun syncWhoop() {
+        if (whoopSyncJob?.isActive == true) return
+        // A sync also answers "am I connected?", so it replaces any status check in flight.
+        whoopStatusJob?.cancel()
+        val date = selectedDate.value
+        _whoopState.update { it.copy(isBusy = true, message = null) }
+        whoopSyncJob = viewModelScope.launch {
+            val result = whoopRepository.dailySummary(date)
+            if (date != selectedDate.value) return@launch
+            _whoopState.update { current ->
+                when (result) {
+                    is WhoopSyncResult.Success -> current.copy(
+                        status = WhoopStatus.Connected,
+                        isBusy = false,
+                        pendingSync = result.summary
+                    )
+                    WhoopSyncResult.NotConnected -> current.copy(
+                        status = WhoopStatus.Disconnected,
+                        isBusy = false,
+                        message = "WHOOP isn't connected. Tap Connect WHOOP to sign in."
+                    )
+                    WhoopSyncResult.NotConfigured -> current.copy(
+                        status = WhoopStatus.NotConfigured,
+                        isBusy = false,
+                        message = null
+                    )
+                    is WhoopSyncResult.Failure -> current.copy(isBusy = false, message = result.message)
+                }
+            }
+        }
+    }
+
+    fun onWhoopSyncApplied(note: String) {
+        _whoopState.update { it.copy(pendingSync = null, message = note) }
+    }
+
+    fun disconnectWhoop() {
+        whoopStatusJob?.cancel()
+        whoopSyncJob?.cancel()
+        _whoopState.update { it.copy(isBusy = true, message = null, pendingSync = null) }
+        // Uses the status job so changing the selected day (which cancels syncs) can't interrupt it.
+        whoopStatusJob = viewModelScope.launch {
+            val connection = whoopRepository.disconnect()
+            _whoopState.update {
+                it.copy(
+                    status = connection.toStatus(),
+                    isBusy = false,
+                    message = (connection as? WhoopConnection.Unavailable)?.message ?: "WHOOP disconnected."
+                )
+            }
+        }
+    }
+
+    private fun WhoopConnection.toStatus(): WhoopStatus = when (this) {
+        WhoopConnection.Connected -> WhoopStatus.Connected
+        WhoopConnection.Disconnected -> WhoopStatus.Disconnected
+        WhoopConnection.NotConfigured -> WhoopStatus.NotConfigured
+        is WhoopConnection.Unavailable -> WhoopStatus.Unavailable
     }
 
     fun showPreviousMonth() {
@@ -198,14 +294,16 @@ class FitFuelViewModel(
         // 195B Weeks 3-4: Factory now receives both persistence and recommendation dependencies.
         private val recommendationRepository: RecommendationRepository,
         // 195B Weeks 5-6: Factory also receives persistent preference-learning storage.
-        private val tagPreferenceRepository: TagPreferenceRepository
+        private val tagPreferenceRepository: TagPreferenceRepository,
+        // Hardware integration: WHOOP repository for the Daily screen's sync card.
+        private val whoopRepository: WhoopRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             require(modelClass.isAssignableFrom(FitFuelViewModel::class.java)) {
                 "Unknown ViewModel class: ${modelClass.name}"
             }
-            return FitFuelViewModel(repository, recommendationRepository, tagPreferenceRepository) as T
+            return FitFuelViewModel(repository, recommendationRepository, tagPreferenceRepository, whoopRepository) as T
         }
     }
 }

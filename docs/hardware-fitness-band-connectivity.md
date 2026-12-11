@@ -2,6 +2,10 @@
 
 ---
 
+> **Update:** FitFuel now has a working wearable data source through WHOOP's official API,
+> not Bluetooth. See [whoop-integration.md](whoop-integration.md). The BLE band design below
+> is still planned and not implemented.
+
 ## 1. Current Prototype Status
 
 **We do not yet have an end-to-end working prototype checked into this repository.** As of today, the FitFuel Android app (`fitfuel_placeholder/`) accepts user data — weight, height, age, and calories burned — through **manual text input only** (see `MainActivity.kt`, line 55: `NumberField("Calories Burned Today", ...)`). The `AndroidManifest.xml` does not declare any Bluetooth permissions, no BLE client code exists in the codebase, and there is no PC-side companion script. The `src/` and `tests/` directories are empty placeholders.
